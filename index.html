@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>পরীক্ষার ফলাফল - রেজাল্ট চেকার</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Noto Sans',Arial;max-width:960px;margin:24px auto;padding:0 16px;color:#111}
+    header{display:flex;align-items:center;gap:12px}
+    h1{font-size:20px;margin:0}
+    .card{border:1px solid #ddd;padding:12px;border-radius:8px;margin-top:12px;background:#fff}
+    label{display:block;margin-top:8px}
+    input[type=text], input[type=url]{width:100%;padding:8px;border-radius:6px;border:1px solid #ccc}
+    button{margin-top:8px;padding:8px 12px;border-radius:6px;border:0;background:#2b6cb0;color:white;cursor:pointer}
+    .muted{color:#666;font-size:13px}
+    #result{margin-top:12px}
+    table{border-collapse:collapse;width:100%}
+    td,th{border:1px solid #e6e6e6;padding:8px;text-align:left}
+    @media(min-width:700px){h1{font-size:24px}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>পরীক্ষার ফলাফল — রেজাল্ট চেকার</h1>
+  </header>
+
+  <div class="card">
+    <strong>কিভাবে কাজ করে</strong>
+    <p class="muted">আপনি (অ্যাডমিন) Google Sheets-এ ছাত্রদের রেজাল্ট আপলোড করে সেটিকে CSV হিসেবে Publish to web করে এখানে লিংক দেবেন। সাধারণ ব্যবহারকারীরা রোল নম্বর দিয়ে রেজাল্ট খুঁজবে।</p>
+  </div>
+
+  <div class="card" id="admin">
+    <strong>অ্যাডমিন সেটিংস (একবার কনফিগার করে দিন)</strong>
+    <label>পাবলিশ করা CSV URL (Google Sheets CSV link)</label>
+    <input id="csvUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv" />
+    <div style="display:flex;gap:8px">
+      <button id="loadBtn">Load & Save CSV</button>
+      <button id="clearBtn" style="background:#e53e3e">Clear URL</button>
+    </div>
+    <p class="muted">আপনি URL দেবেন — সাইট সেই CSV থেকে ডেটা লোড করবে। (কোনো সার্ভার/ব্যাকএন্ড লাগবে না)</p>
+  </div>
+
+  <div class="card">
+    <strong>রেজাল্ট খুঁজুন</strong>
+    <label>রোল নম্বর লিখুন</label>
+    <input id="rollInput" type="text" placeholder="উদাহরণ: 12345" />
+    <button id="searchBtn">Search</button>
+    <button id="reloadBtn" style="background:#4a5568">Reload data</button>
+    <div id="message" class="muted" style="margin-top:8px"></div>
+
+    <div id="result"></div>
+  </div>
+
+  <script>
+    function parseCSV(text){
+      const rows = [];
+      const lines = text.split(/\r?\n/);
+      for(let line of lines){
+        if(!line.trim()) continue;
+        const row = [];
+        let cur = '', inQuotes = false;
+        for(let i=0;i<line.length;i++){
+          const ch = line[i];
+          if(ch === '"'){
+            if(inQuotes && line[i+1] === '"'){ cur += '"'; i++; } else { inQuotes = !inQuotes; }
+            continue;
+          }
+          if(ch === ',' && !inQuotes){ row.push(cur); cur=''; } else { cur += ch; }
+        }
+        row.push(cur);
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    let data = [];
+
+    function showMessage(txt){ document.getElementById('message').textContent = txt; }
+
+    function makeTable(obj){
+      const keys = Object.keys(obj);
+      let html = '<table><thead><tr>' + keys.map(k=>'<th>'+escapeHtml(k)+'</th>').join('') + '</tr></thead><tbody>' +
+                 '<tr>' + keys.map(k=>'<'+'td>'+escapeHtml(obj[k]||'')+'</td>').join('') + '</tr></tbody></table>';
+      return html;
+    }
+
+    function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    async function loadCSV(url){
+      showMessage('Loading data...');
+      try{
+        const res = await fetch(url, {cache: 'no-store'});
+        if(!res.ok) throw new Error('Fetch error: ' + res.status);
+        const text = await res.text();
+        const rows = parseCSV(text);
+        if(rows.length < 1) throw new Error('Empty CSV');
+        const header = rows[0].map(h => h.trim());
+        data = rows.slice(1).map(r => {
+          const obj = {};
+          for(let i=0;i<header.length;i++){ obj[header[i]] = (r[i]||'').trim(); }
+          return obj;
+        });
+        showMessage('Loaded ' + data.length + ' records.');
+        localStorage.setItem('results_count', data.length);
+        return true;
+      }catch(err){ showMessage('Error loading CSV: '+err.message); return false; }
+    }
+
+    const csvInput = document.getElementById('csvUrl');
+    const saved = localStorage.getItem('results_csv_url');
+    if(saved) csvInput.value = saved;
+
+    document.getElementById('loadBtn').addEventListener('click', async ()=>{
+      const url = csvInput.value.trim();
+      if(!url){ showMessage('প্রথমে CSV URL দিন।'); return; }
+      const ok = await loadCSV(url);
+      if(ok){ localStorage.setItem('results_csv_url', url); showMessage('URL saved locally. Visitors will see results after you publish the sheet.'); }
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', ()=>{
+      localStorage.removeItem('results_csv_url'); csvInput.value = ''; showMessage('Saved URL cleared.'); data = []; document.getElementById('result').innerHTML = '';
+    });
+
+    document.getElementById('reloadBtn').addEventListener('click', async ()=>{
+      const url = localStorage.getItem('results_csv_url') || csvInput.value.trim();
+      if(!url){ showMessage('CSV URL নেই। Admin সেট করুন।'); return; }
+      await loadCSV(url);
+    });
+
+    document.getElementById('searchBtn').addEventListener('click', ()=>{
+      const q = document.getElementById('rollInput').value.trim();
+      if(!q){ showMessage('রোল নম্বর লিখুন।'); return; }
+      if(!data.length){ showMessage('ডেটা লোড করা হয়নি — আগে CSV লোড করুন।'); return; }
+      const possibles = ['Roll','roll','Roll No','roll_no','RollNumber','ROLL','রোল','রোল নম্বর','roll number'];
+      const headerKeys = Object.keys(data[0]);
+      let keyFound = null;
+      for(const k of headerKeys){ if(possibles.includes(k.trim())){ keyFound = k; break; } }
+      if(!keyFound){
+        for(const k of headerKeys){ if(k.toLowerCase().includes('roll')){ keyFound = k; break; } }
+      }
+      if(!keyFound){ showMessage('CSV-এ রোল নম্বরের কোন কলাম খুঁজে পাওয়া যায়নি। প্রথম কলাম নাম হতে হবে Roll বা "roll" বা রোল নম্বর।'); return; }
+      const found = data.filter(r => r[keyFound] && r[keyFound].toLowerCase() === q.toLowerCase());
+      if(found.length === 0){ showMessage('কোন রেকর্ড পাওয়া যায়নি।'); document.getElementById('result').innerHTML = ''; return; }
+      document.getElementById('result').innerHTML = makeTable(found[0]);
+      showMessage('Record found.');
+    });
+
+    (async function(){
+      const url = localStorage.getItem('results_csv_url');
+      if(url){ csvInput.value = url; await loadCSV(url); }
+    })();
+  </script>
+</body>
+</html>
